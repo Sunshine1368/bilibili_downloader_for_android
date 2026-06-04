@@ -6,14 +6,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
-import android.graphics.drawable.Drawable;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
 import android.widget.ArrayAdapter;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
@@ -25,18 +28,15 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.core.graphics.drawable.RoundedBitmapDrawable;
-import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
-import com.bumptech.glide.request.target.CustomTarget;
-import com.bumptech.glide.request.transition.Transition;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.imageview.ShapeableImageView;
+import com.google.android.material.progressindicator.CircularProgressIndicator;
 import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
@@ -56,16 +56,16 @@ public class MainActivity extends AppCompatActivity {
     private Spinner spinnerAudioFormat;
     private RecyclerView rvTasks;
 
-    // ===== 用户页控件 =====
-    private ShapeableImageView ivAvatar;
-    private TextView tvUserName, tvUserUid;
-    private MaterialButton btnLogin, btnLogout;
-
     // ===== 设置页控件 =====
     private RadioGroup rgVideoQuality, rgAudioQuality;
 
     // ===== 导航 =====
-    private BottomNavigationView navView;
+    private ShapeableImageView navUserIcon;
+    private int currentTab = -1;
+
+    // ===== 整体进度 & 菜单 =====
+    private CircularProgressIndicator overallProgressIndicator;
+    private PopupWindow progressMenu;
 
     // ===== 数据 =====
     private String currentCid = "";
@@ -75,6 +75,7 @@ public class MainActivity extends AppCompatActivity {
 
     private List<DownloadTask> taskList = new ArrayList<>();
     private TaskAdapter taskAdapter;
+    private String userUid = "";
 
     // ===== 下载进度广播 =====
     private final BroadcastReceiver progressReceiver = new BroadcastReceiver() {
@@ -89,9 +90,14 @@ public class MainActivity extends AppCompatActivity {
                     taskList.get(i).progress = progress;
                     taskList.get(i).status = status;
                     taskAdapter.notifyItemChanged(i);
+                    if (progressMenu != null) {
+                        ProgressMenuAdapter adapter = (ProgressMenuAdapter) ((RecyclerView) progressMenu.getContentView().findViewById(R.id.popupTaskList)).getAdapter();
+                        if (adapter != null) adapter.notifyItemChanged(i);
+                    }
                     break;
                 }
             }
+            updateOverallProgress();
         }
     };
 
@@ -165,38 +171,86 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnDownloadAudio).setOnClickListener(v -> startDownload(DownloadTask.TYPE_AUDIO));
         findViewById(R.id.btnDownloadDanmaku).setOnClickListener(v -> startDownload(DownloadTask.TYPE_DANMAKU));
 
-        // 用户页
-        ivAvatar = findViewById(R.id.ivAvatar);
-        tvUserName = findViewById(R.id.tvUserName);
-        tvUserUid = findViewById(R.id.tvUserUid);
-        btnLogin = findViewById(R.id.btnLogin);
-        btnLogout = findViewById(R.id.btnLogout);
-
-        btnLogin.setOnClickListener(v ->
-                startActivity(new Intent(this, LoginWebViewActivity.class)));
-        btnLogout.setOnClickListener(v -> logout());
-
         // 设置页
         rgVideoQuality = findViewById(R.id.rgVideoQuality);
         rgAudioQuality = findViewById(R.id.rgAudioQuality);
 
         // 导航
-        navView = findViewById(R.id.bottomNavigation);
+        navUserIcon = findViewById(R.id.navUserIcon);
+
+        // 整体进度
+        overallProgressIndicator = findViewById(R.id.overallProgressIndicator);
+        findViewById(R.id.btnOverallProgress).setOnClickListener(v -> showProgressMenu());
     }
 
     private void setupBottomNav() {
-        navView.setOnItemSelectedListener(item -> {
-            View pageDownload = findViewById(R.id.pageDownload);
-            View pageSettings = findViewById(R.id.pageSettings);
-            View pageUser = findViewById(R.id.pageUser);
-
-            int id = item.getItemId();
-            pageDownload.setVisibility(id == R.id.nav_download ? View.VISIBLE : View.GONE);
-            pageSettings.setVisibility(id == R.id.nav_settings ? View.VISIBLE : View.GONE);
-            pageUser.setVisibility(id == R.id.nav_user ? View.VISIBLE : View.GONE);
+        findViewById(R.id.navDownload).setOnClickListener(v -> switchTab(0));
+        findViewById(R.id.navSettings).setOnClickListener(v -> switchTab(1));
+        findViewById(R.id.navUser).setOnClickListener(v -> switchTab(2));
+        findViewById(R.id.navUser).setOnLongClickListener(v -> {
+            View popupView = getLayoutInflater().inflate(R.layout.popup_logout, null);
+            PopupWindow popup = new PopupWindow(popupView,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, true);
+            popup.setElevation(8);
+            popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.TRANSPARENT));
+            popupView.findViewById(R.id.btnLogoutPopup).setOnClickListener(x -> {
+                logout();
+                popup.dismiss();
+            });
+            popupView.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            int[] loc = new int[2];
+            v.getLocationOnScreen(loc);
+            popup.showAtLocation(v, android.view.Gravity.NO_GRAVITY,
+                    loc[0] + v.getWidth() / 2 - popupView.getMeasuredWidth() / 2,
+                    loc[1] - popupView.getMeasuredHeight());
             return true;
         });
-        navView.setSelectedItemId(R.id.nav_download);
+        switchTab(0);
+    }
+
+    private void switchTab(int tab) {
+        if (tab == currentTab) return;
+        currentTab = tab;
+
+        findViewById(R.id.pageDownload).setVisibility(tab == 0 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.pageSettings).setVisibility(tab == 1 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.pageUser).setVisibility(tab == 2 ? View.VISIBLE : View.GONE);
+
+        // 清除所有选中背景
+        View downloadBg = findViewById(R.id.navDownloadBg);
+        View settingsBg = findViewById(R.id.navSettingsBg);
+        View userBg = findViewById(R.id.navUserBg);
+        downloadBg.setBackground(null);
+        settingsBg.setBackground(null);
+        userBg.setBackground(null);
+
+        // 圆形阴影选中指示器
+        View target = tab == 0 ? downloadBg : tab == 1 ? settingsBg : userBg;
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(Color.argb(20, 0, 0, 0));
+        target.setBackground(circle);
+
+        // 用户页加载 B站 WebView
+        if (tab == 2) {
+            WebView webView = findViewById(R.id.webViewUser);
+            if (webView != null && webView.getUrl() == null) {
+                webView.setWebViewClient(new android.webkit.WebViewClient());
+                WebSettings ws = webView.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setUserAgentString(ws.getUserAgentString() + " BiliDownloader");
+                String cookie = Utils.getCookie(this);
+                if (!cookie.isEmpty()) {
+                    android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                    cm.setCookie("https://m.bilibili.com", cookie);
+                    cm.setCookie("https://space.bilibili.com", cookie);
+                }
+                webView.loadUrl("https://m.bilibili.com/space");
+            }
+        }
     }
 
     private void setupSettings() {
@@ -250,13 +304,7 @@ public class MainActivity extends AppCompatActivity {
         if (!cookie.isEmpty()) {
             fetchUserInfo();
         } else {
-            tvUserName.setText("未登录");
-            tvUserUid.setText("");
-            ivAvatar.setImageResource(R.drawable.ic_person);
-            navView.getMenu().findItem(R.id.nav_user).setIcon(
-                    ContextCompat.getDrawable(this, R.drawable.ic_person));
-            btnLogin.setVisibility(View.VISIBLE);
-            btnLogout.setVisibility(View.GONE);
+            navUserIcon.setImageResource(R.drawable.ic_person);
         }
     }
 
@@ -268,47 +316,16 @@ public class MainActivity extends AppCompatActivity {
                     JsonObject body = response.body();
                     if (body.get("code").getAsInt() == 0) {
                         JsonObject data = body.getAsJsonObject("data");
-                        String name = data.get("uname").getAsString();
                         String face = data.get("face").getAsString();
-                        String uid = data.get("mid").getAsString();
-
-                        tvUserName.setText(name);
-                        tvUserUid.setText("UID: " + uid);
-                        btnLogin.setVisibility(View.GONE);
-                        btnLogout.setVisibility(View.VISIBLE);
-
-                        // 加载头像到用户页
-                        Glide.with(MainActivity.this)
-                                .load(face)
-                                .circleCrop()
-                                .placeholder(R.drawable.ic_person)
-                                .into(ivAvatar);
+                        userUid = data.get("mid").getAsString();
 
                         // 加载头像到底部导航栏用户图标
                         Glide.with(MainActivity.this)
-                                .asBitmap()
                                 .load(face)
                                 .circleCrop()
                                 .placeholder(R.drawable.ic_person)
-                                .into(new CustomTarget<Bitmap>() {
-                                    @Override
-                                    public void onResourceReady(@NonNull Bitmap bitmap,
-                                            @Nullable Transition<? super Bitmap> transition) {
-                                        RoundedBitmapDrawable drawable =
-                                                RoundedBitmapDrawableFactory.create(getResources(), bitmap);
-                                        drawable.setCircular(true);
-                                        navView.getMenu().findItem(R.id.nav_user).setIcon(drawable);
-                                    }
-
-                                    @Override
-                                    public void onLoadCleared(@Nullable Drawable placeholder) {
-                                        navView.getMenu().findItem(R.id.nav_user)
-                                                .setIcon(ContextCompat.getDrawable(
-                                                        MainActivity.this, R.drawable.ic_person));
-                                    }
-                                });
+                                .into(navUserIcon);
                     } else {
-                        // Cookie 失效
                         Utils.saveCookie(MainActivity.this, "");
                         checkLoginStatus();
                     }
@@ -317,14 +334,14 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onFailure(@NonNull Call<JsonObject> call, @NonNull Throwable t) {
-                // 网络错误，保持当前状态
             }
         });
     }
 
     private void logout() {
         Utils.saveCookie(this, "");
-        checkLoginStatus();
+        navUserIcon.setImageResource(R.drawable.ic_person);
+        android.webkit.CookieManager.getInstance().removeAllCookies(null);
         Toast.makeText(this, "已退出登录", Toast.LENGTH_SHORT).show();
     }
 
@@ -406,7 +423,7 @@ public class MainActivity extends AppCompatActivity {
                         layoutActions.setVisibility(View.VISIBLE);
 
                         // 切换到下载页
-                        navView.setSelectedItemId(R.id.nav_download);
+                        switchTab(0);
 
                     } catch (Exception e) {
                         tvVideoTitle.setText("未获取到播放流(请确保已登录或视频存在)");
@@ -441,6 +458,7 @@ public class MainActivity extends AppCompatActivity {
         DownloadTask task = new DownloadTask(id, currentTitle, type, format);
         taskList.add(task);
         taskAdapter.notifyItemInserted(taskList.size() - 1);
+        updateOverallProgress();
 
         Intent intent = new Intent(this, DownloadService.class);
         intent.setAction(DownloadService.ACTION_START);
@@ -464,8 +482,131 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ========================================================================
-    // RecyclerView 适配器
+    // 整体进度 & 覆盖层
     // ========================================================================
+
+    private void updateOverallProgress() {
+        if (taskList.isEmpty()) {
+            overallProgressIndicator.setProgress(0);
+            overallProgressIndicator.setIndicatorColor(
+                    ContextCompat.getColor(this, R.color.md_theme_primary));
+            return;
+        }
+
+        int total = taskList.size();
+        int sum = 0;
+        int done = 0;
+        int failed = 0;
+        for (DownloadTask t : taskList) {
+            sum += t.progress;
+            if ("完成".equals(t.status)) done++;
+            else if (t.status != null && (t.status.contains("失败") || t.status.contains("出错"))) failed++;
+        }
+
+        int avg = sum / total;
+        overallProgressIndicator.setProgress(avg);
+
+        if (done + failed == total) {
+            if (failed > 0) {
+                overallProgressIndicator.setIndicatorColor(
+                        ContextCompat.getColor(this, android.R.color.holo_red_dark));
+            } else {
+                overallProgressIndicator.setIndicatorColor(
+                        ContextCompat.getColor(this, android.R.color.holo_green_dark));
+            }
+        } else {
+            overallProgressIndicator.setIndicatorColor(
+                    ContextCompat.getColor(this, R.color.md_theme_primary));
+        }
+    }
+
+    private boolean isTaskFailed(DownloadTask t) {
+        return t.status != null && (t.status.contains("失败") || t.status.contains("出错"));
+    }
+
+    // ========================================================================
+    // 进度菜单（PopupWindow）
+    // ========================================================================
+
+    private void showProgressMenu() {
+        if (taskList.isEmpty()) return;
+        if (progressMenu != null && progressMenu.isShowing()) {
+            progressMenu.dismiss();
+            return;
+        }
+
+        View popupView = LayoutInflater.from(this).inflate(R.layout.popup_progress_menu, null);
+        RecyclerView rv = popupView.findViewById(R.id.popupTaskList);
+        rv.setLayoutManager(new LinearLayoutManager(this));
+        rv.setAdapter(new ProgressMenuAdapter());
+
+        progressMenu = new PopupWindow(
+                popupView,
+                (int) (getResources().getDisplayMetrics().density * 280),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                true
+        );
+        progressMenu.setElevation(8);
+        progressMenu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                android.graphics.Color.TRANSPARENT));
+        progressMenu.setOnDismissListener(() -> progressMenu = null);
+
+        View anchor = findViewById(R.id.btnOverallProgress);
+        progressMenu.showAsDropDown(anchor, 0, 0);
+    }
+
+    // ========================================================================
+    // 进度菜单适配器
+    // ========================================================================
+
+    class ProgressMenuAdapter extends RecyclerView.Adapter<ProgressMenuAdapter.ViewHolder> {
+        @NonNull
+        @Override
+        public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            return new ViewHolder(LayoutInflater.from(parent.getContext())
+                    .inflate(R.layout.item_overlay_task, parent, false));
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+            DownloadTask task = taskList.get(position);
+
+            String prefix = task.type == DownloadTask.TYPE_VIDEO ? "[视频] " :
+                    (task.type == DownloadTask.TYPE_AUDIO ? "[音频] " : "[弹幕] ");
+            holder.name.setText(prefix + task.title);
+
+            if ("完成".equals(task.status)) {
+                holder.progress.setIndicatorColor(
+                        ContextCompat.getColor(MainActivity.this, android.R.color.holo_green_dark));
+                holder.progress.setProgress(100);
+            } else if (isTaskFailed(task)) {
+                holder.progress.setIndicatorColor(
+                        ContextCompat.getColor(MainActivity.this, android.R.color.holo_red_dark));
+                holder.progress.setProgress(100);
+            } else {
+                holder.progress.setIndicatorColor(
+                        ContextCompat.getColor(MainActivity.this, R.color.md_theme_primary));
+                holder.progress.setProgress(task.progress);
+            }
+        }
+
+        @Override
+        public int getItemCount() {
+            return taskList.size();
+        }
+
+        class ViewHolder extends RecyclerView.ViewHolder {
+            CircularProgressIndicator progress;
+            TextView text, name;
+
+            ViewHolder(@NonNull View itemView) {
+                super(itemView);
+                progress = itemView.findViewById(R.id.overlayItemProgress);
+                text = itemView.findViewById(R.id.overlayItemText);
+                name = itemView.findViewById(R.id.overlayItemName);
+            }
+        }
+    }
 
     class TaskAdapter extends RecyclerView.Adapter<TaskAdapter.ViewHolder> {
         @NonNull
@@ -511,4 +652,5 @@ public class MainActivity extends AppCompatActivity {
             }
         }
     }
+
 }
