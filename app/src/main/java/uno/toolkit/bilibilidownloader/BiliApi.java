@@ -16,4 +16,7 @@ public interface BiliApi {
             @Query("qn") int qn,
             @Query("fnval") int fnval
     );
+
+    @GET("x/web-interface/nav")
+    Call<JsonObject> getNavInfo();
 }

@@ -24,6 +24,27 @@ public class Utils {
         return prefs.getString("cookie", "");
     }
 
+    // ===== 画质/音质设置 =====
+    public static int getVideoQuality(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE);
+        return prefs.getInt("video_quality", 80); // 默认1080P
+    }
+
+    public static void setVideoQuality(Context context, int qn) {
+        SharedPreferences prefs = context.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE);
+        prefs.edit().putInt("video_quality", qn).apply();
+    }
+
+    public static String getAudioQuality(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE);
+        return prefs.getString("audio_quality", "high");
+    }
+
+    public static void setAudioQuality(Context context, String quality) {
+        SharedPreferences prefs = context.getSharedPreferences("bili_prefs", Context.MODE_PRIVATE);
+        prefs.edit().putString("audio_quality", quality).apply();
+    }
+
     public static void saveToMediaStore(Context context, File tempFile, String mimeType, String displayName, int type) throws Exception {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);

@@ -12,6 +12,7 @@ android {
         targetSdk 36
         versionCode 1
         versionName "1.0"
+        vectorDrawables.useSupportLibrary = true
     }
 
     buildTypes {
@@ -39,6 +40,9 @@ dependencies {
 
     // FFmpegKit (完整版)
     implementation 'com.arthenica:ffmpeg-kit-full:6.0'
+
+    // Glide (图片加载)
+    implementation 'com.github.bumptech.glide:glide:4.16.0'
 
     // 单元测试（本地）
     testImplementation 'junit:junit:4.13.2'
