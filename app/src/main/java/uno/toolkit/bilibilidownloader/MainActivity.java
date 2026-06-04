@@ -42,6 +42,7 @@ public class MainActivity extends AppCompatActivity {
     private TextInputEditText etBvId;
     private Spinner spinnerAudioFormat;
     private View layoutActions;
+    private TextInputEditText etArtist;
     private RecyclerView rvTasks;
 
     private String currentCid = "";
@@ -101,6 +102,7 @@ public class MainActivity extends AppCompatActivity {
         tvVideoTitle = findViewById(R.id.tvVideoTitle);
         layoutActions = findViewById(R.id.layoutActions);
         spinnerAudioFormat = findViewById(R.id.spinnerAudioFormat);
+        etArtist = findViewById(R.id.etArtist);
         rvTasks = findViewById(R.id.rvTasks);
 
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, AudioFormatSelector.getFormats());
@@ -240,6 +242,7 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra("videoUrl", videoUrl);
         intent.putExtra("audioUrl", audioUrl);
         intent.putExtra("format", format);
+        intent.putExtra("artist", etArtist.getText().toString().trim());
 
         ContextCompat.startForegroundService(this, intent);
     }

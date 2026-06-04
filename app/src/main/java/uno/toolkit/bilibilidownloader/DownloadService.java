@@ -88,12 +88,56 @@ public class DownloadService extends Service {
 
         try {
             if (type == DownloadTask.TYPE_VIDEO) {
-                String url = intent.getStringExtra("videoUrl");
-                File tempFile = new File(getCacheDir(), id + "_video.m4s");
-                if (downloadUrl(id, url, tempFile)) {
+                String videoUrl = intent.getStringExtra("videoUrl");
+                String audioUrl = intent.getStringExtra("audioUrl");
+                File tempVideo = new File(getCacheDir(), id + "_video.m4s");
+                File tempAudio = new File(getCacheDir(), id + "_audio.m4s");
+
+                // 下载视频流
+                if (!downloadUrl(id, videoUrl, tempVideo)) {
+                    broadcastProgress(id, 0, "视频下载失败");
+                    return;
+                }
+
+                // 如果有音频流则下载并合并，否则直接保存无声视频
+                if (audioUrl != null && !audioUrl.isEmpty()) {
+                    broadcastProgress(id, 90, "下载音频中...");
+                    if (!downloadUrl(id, audioUrl, tempAudio)) {
+                        // 音频下载失败则直接保存视频
+                        broadcastProgress(id, 100, "保存中...");
+                        Utils.saveToMediaStore(this, tempVideo, "video/mp4", title + ".mp4", DownloadTask.TYPE_VIDEO);
+                        tempVideo.delete();
+                        broadcastProgress(id, 100, "完成");
+                        return;
+                    }
+
+                    broadcastProgress(id, 95, "合并音视频中...");
+                    File mergedFile = new File(getCacheDir(), id + "_merged.mp4");
+
+                    // 使用 FFmpeg 合并音视频：复制视频流，将音频转为 AAC 封装到 MP4
+                    String cmd = String.format("-y -i %s -i %s -c:v copy -c:a aac -map 0:v:0 -map 1:a:0 -shortest %s",
+                            tempVideo.getAbsolutePath(),
+                            tempAudio.getAbsolutePath(),
+                            mergedFile.getAbsolutePath());
+
+                    Session session = FFmpegKit.execute(cmd);
+                    if (ReturnCode.isSuccess(session.getReturnCode())) {
+                        broadcastProgress(id, 100, "保存中...");
+                        Utils.saveToMediaStore(this, mergedFile, "video/mp4", title + ".mp4", DownloadTask.TYPE_VIDEO);
+                        broadcastProgress(id, 100, "完成");
+                    } else {
+                        // 合并失败则降级为无声视频
+                        broadcastProgress(id, 100, "合并失败，保存无声视频");
+                        Utils.saveToMediaStore(this, tempVideo, "video/mp4", title + ".mp4", DownloadTask.TYPE_VIDEO);
+                        broadcastProgress(id, 100, "完成(无音频)");
+                    }
+                    tempVideo.delete();
+                    tempAudio.delete();
+                    mergedFile.delete();
+                } else {
                     broadcastProgress(id, 100, "保存中...");
-                    Utils.saveToMediaStore(this, tempFile, "video/mp4", title + ".mp4", DownloadTask.TYPE_VIDEO);
-                    tempFile.delete();
+                    Utils.saveToMediaStore(this, tempVideo, "video/mp4", title + ".mp4", DownloadTask.TYPE_VIDEO);
+                    tempVideo.delete();
                     broadcastProgress(id, 100, "完成");
                 }
             } else if (type == DownloadTask.TYPE_AUDIO) {
@@ -109,8 +153,14 @@ public class DownloadService extends Service {
                     String codec = format.equals("MP3") ? "libmp3lame -q:a 2" :
                             (format.equals("AAC") ? "aac -b:a 192k" : "pcm_s16le");
 
-                    String cmd = String.format("-y -i %s -c:a %s %s",
-                            tempAudio.getAbsolutePath(), codec, finalAudio.getAbsolutePath());
+                    String artist = intent.getStringExtra("artist");
+                    String metadataArg = "";
+                    if (artist != null && !artist.isEmpty()) {
+                        metadataArg = " -metadata artist=\"" + artist.replace("\"", "\\\"") + "\"";
+                    }
+
+                    String cmd = String.format("-y -i %s -c:a %s%s %s",
+                            tempAudio.getAbsolutePath(), codec, metadataArg, finalAudio.getAbsolutePath());
 
                     Session session = FFmpegKit.execute(cmd);
                     if (ReturnCode.isSuccess(session.getReturnCode())) {
