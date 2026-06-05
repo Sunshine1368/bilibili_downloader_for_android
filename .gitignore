@@ -48,3 +48,5 @@ Thumbs.db
 captures/
 .externalNativeBuild/
 .cxx/
+/app/release/
+/.idea/
